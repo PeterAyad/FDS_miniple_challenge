@@ -34,7 +34,8 @@ class MiniPLEConfig:
 
     n_layers: int = 18
     d_model: int = 640
-    d_ff: int = 3_072
+    d_ff: int = 2_048
+    mlp_type: str = "swiglu"
 
     n_heads: int = 8
     n_kv_heads: int = 2
@@ -72,7 +73,9 @@ class MiniPLEConfig:
                 "Checkpoint architecture is incompatible with MiniPLE v2. "
                 "Use the source snapshot recorded for that checkpoint."
             )
-        cfg = cls(**config)
+        # Pre-SwiGLU v2 checkpoints did not serialize mlp_type and used ReLU2MLP.
+        normalized = {"mlp_type": "relu2", **config}
+        cfg = cls(**normalized)
         cfg.validate()
         return cfg
 
@@ -94,6 +97,8 @@ class MiniPLEConfig:
             raise ValueError("attention_pattern must contain one L or G per layer")
         if not isinstance(self.global_nope, bool):
             raise ValueError("global_nope must be a boolean")
+        if self.mlp_type not in {"relu2", "swiglu"}:
+            raise ValueError("mlp_type must be one of: relu2, swiglu")
         if self.attn_backend not in {"auto", "flash", "sdpa"}:
             raise ValueError("attn_backend must be one of: auto, flash, sdpa")
         if self.loss_backend not in {"auto", "torch", "liger", "chunked"}:
@@ -235,6 +240,21 @@ class ReLU2MLP(nn.Module):
         return self.fc2(h)
 
 
+class SwiGLUMLP(nn.Module):
+    """SwiGLU gated MLP: gate(x) * up(x) -> down, with SiLU activation on the gate."""
+
+    def __init__(self, cfg: MiniPLEConfig):
+        super().__init__()
+        self.norm = nn.RMSNorm(cfg.d_model, eps=cfg.rms_eps)
+        self.gate_proj = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+        self.up_proj = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+        self.fc2 = nn.Linear(cfg.d_ff, cfg.d_model, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.norm(x)
+        return self.fc2(F.silu(self.gate_proj(h)) * self.up_proj(h))
+
+
 class PLEInjection(nn.Module):
     """Gemma-4-inspired gated injection of a layer-specific token embedding."""
 
@@ -256,7 +276,7 @@ class MiniPLEBlock(nn.Module):
     def __init__(self, cfg: MiniPLEConfig, is_local: bool):
         super().__init__()
         self.attn = GQAAttention(cfg, is_local=is_local)
-        self.mlp = ReLU2MLP(cfg)
+        self.mlp = SwiGLUMLP(cfg) if cfg.mlp_type == "swiglu" else ReLU2MLP(cfg)
         self.ple = PLEInjection(cfg)
 
     def forward(

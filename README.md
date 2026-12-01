@@ -2,7 +2,7 @@
 
 Build and test an improvement to a **146,496,016-parameter language model** on **one NVIDIA RTX 3090 (24 GB)**. Choose one main track, state a hypothesis, run controlled experiments, and explain what the evidence supports. A well-explained negative result is a valid research outcome.
 
-**3B and 50B refer to training tokens, not model parameters.** Both supplied checkpoints have the same 146.5M-parameter architecture. The default command trains a new model from random initialization for approximately 3B tokens. It does not load either supplied checkpoint.
+**3B and 50B refer to training tokens, not model parameters.** Both supplied checkpoints have the same 146.5M-parameter architecture. The default command trains a new model from random initialization for approximately 3B tokens. It does not load either supplied checkpoint. This branch's default FFN is the Track A SwiGLU candidate (`MLP_TYPE=swiglu`, `D_FF=2048`); set `MLP_TYPE=relu2 D_FF=3072` to run the ReLU² architecture.
 
 ## Source, prepared data, and optional checkpoints
 
@@ -67,7 +67,7 @@ python train.py --data-dir data/ultrafineweb_3b --validate-data-only
 After preparation and parity checks, make and record your experimental change before launching your candidate on an allocated GPU. Reproducing the unchanged baseline is optional when the supplied control meets your track's parity conditions:
 
 ```bash
-GPU_ID=0 OUT_DIR=runs/my_candidate_3b bash scripts/train.sh
+MLP_TYPE=swiglu D_FF=2048 GPU_ID=0 OUT_DIR=runs/my_candidate_3b bash scripts/train.sh
 ```
 
 The prepared corpus is about **6.02 GB**, split into three roughly **2.01 GB** downloads. Allow about **12 GB free** during download/extraction, plus environment and checkpoint space; installed data uses about 6 GB. Reconstruction from pinned upstream sources remains an [alternative](docs/SETUP.md#alternative-reconstruct-from-upstream-sources). For A/B, you may use the supplied assignment baseline as the unchanged control without retraining it after all four full training-stream SHA256s match its canonical data manifest. Keep the frozen tokenizer/validation, source order, mixture, token accounting and seed 1337 fixed, and disclose software and numerical differences. Otherwise run an unchanged control on your corpus. For C, use the supplied timing only when the documented hardware, software, cache state, timer boundaries and comparison endpoint match; otherwise run a matched reference. The supplied complete-run endpoint is not a verified earliest saved time-to-target. For D, the supplied default-data run may be the control arm when other conditions match; otherwise run a control that isolates the intentional data change. See [the baseline](docs/BASELINE.md) and [setup](docs/SETUP.md).

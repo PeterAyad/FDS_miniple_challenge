@@ -24,6 +24,11 @@ from validation_reference import (
     VALIDATION_TOKENS, verify_tokenizer_reference, verify_validation_reference,
 )
 
+# Current frozen course target (README/PROTOCOL). This is used only to save the
+# first qualifying checkpoint for optional Track B evidence; it does not change
+# the validation protocol or the final scoring objective.
+TARGET_VALIDATION_CE = 3.0082439556717873
+
 
 class MemmapTokenLoader:
     """Sequential low-overhead loader for packed uint16 token streams."""
@@ -146,7 +151,7 @@ def parse_args():
         description="Train MiniPLE PLE64 (146.5M with learned sinks) with Ultra-FineWeb L2 -> L3 decay curriculum"
     )
     p.add_argument("--data-dir", type=Path, required=True)
-    p.add_argument("--out-dir", type=Path, default=Path("runs/baseline_3b"))
+    p.add_argument("--out-dir", type=Path, default=Path("runs/swiglu_3b"))
     p.add_argument("--validate-data-only", action="store_true",
                    help="Validate prepared data on CPU and exit without initializing training")
 
@@ -157,6 +162,10 @@ def parse_args():
     p.add_argument("--micro-batch", type=int, default=20)
     p.add_argument("--grad-accum", type=int, default=4)
     p.add_argument("--seq-len", type=int, default=2048)
+    p.add_argument("--mlp-type", choices=["relu2", "swiglu"], default="swiglu",
+                   help="FFN type: parameter-matched SwiGLU (default) or baseline ReLU^2")
+    p.add_argument("--d-ff", type=int, default=None,
+                   help="FFN hidden width; defaults to 2048 for swiglu and 3072 for relu2")
 
     # Muon hidden matrices and auxiliary AdamW use independent peak rates.
     p.add_argument("--lr", type=float, default=6e-4)
@@ -477,6 +486,8 @@ def main():
         if getattr(args, name) <= 0:
             raise ValueError(f"--{name.replace('_', '-')} must be positive")
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    target_checkpoint = args.out_dir / "target_reached.pt"
+    target_saved = target_checkpoint.exists()
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -510,11 +521,23 @@ def main():
         if cfg.vocab_size != vocab_size or cfg.max_seq_len != args.seq_len:
             raise ValueError("Resume vocabulary/context mismatch; keep data and --seq-len unchanged")
     else:
-        cfg = MiniPLEConfig(vocab_size=vocab_size, max_seq_len=args.seq_len)
+        d_ff = args.d_ff
+        if d_ff is None:
+            d_ff = 2_048 if args.mlp_type == "swiglu" else 3_072
+        cfg = MiniPLEConfig(
+            vocab_size=vocab_size,
+            max_seq_len=args.seq_len,
+            d_ff=d_ff,
+            mlp_type=args.mlp_type,
+        )
     cfg.attn_backend = args.attn
     cfg.loss_backend = args.loss_backend
     cfg.gradient_checkpointing = args.grad_checkpointing
     cfg.ce_chunk_size = args.ce_chunk_size
+    # Record the resolved architecture in args/checkpoints. On resume, the
+    # checkpoint config is authoritative over the fresh-run flags.
+    args.mlp_type = cfg.mlp_type
+    args.d_ff = cfg.d_ff
     raw_model = MiniPLE(cfg).to(device)
     print(f"device: {device}; autocast dtype: {dtype}")
     print(
@@ -525,6 +548,7 @@ def main():
     print(f"attention layout: {cfg.attention_pattern}")
     print(f"attention windows: local={cfg.local_window}; global/context={cfg.max_seq_len}")
     print(f"learned attention sinks: {cfg.n_layers * cfg.n_heads} (one logit per head)")
+    print(f"mlp: {cfg.mlp_type} (d_ff={cfg.d_ff})")
 
     optimizer = make_optimizer(raw_model, args, device)
     scaler = torch.amp.GradScaler(
@@ -895,6 +919,27 @@ def main():
                         tokens=(step + 1) * tokens_per_step, loss=val_loss,
                         perplexity=math.exp(min(val_loss, 20)),
                         sequences=args.eval_sequences, full_vocabulary=True)
+
+            if not target_saved and val_loss <= TARGET_VALIDATION_CE:
+                states = all_loader_states(
+                    stage1_loader, decay_l3_loader, decay_l2_loader, val_loader,
+                    sampled_builder,
+                )
+                save_checkpoint(
+                    target_checkpoint, raw_model, optimizer, step, states,
+                    args, schedule, scaler,
+                )
+                target_saved = True
+                print(
+                    f"  first target crossing at step {step + 1}: "
+                    f"val {val_loss:.6f} <= {TARGET_VALIDATION_CE:.6f}; "
+                    f"saved {target_checkpoint}"
+                )
+                log_metrics(
+                    args.out_dir, "target_reached", step=step + 1,
+                    tokens=(step + 1) * tokens_per_step, loss=val_loss,
+                    target=TARGET_VALIDATION_CE, checkpoint=str(target_checkpoint),
+                )
 
         if step + 1 == mix_start_steps and mix_start_steps < stage1_steps:
             branch_path = args.out_dir / "mix_start.pt"

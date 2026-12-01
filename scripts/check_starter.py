@@ -45,6 +45,7 @@ def main():
         if name == "train.py":
             assert defaults.warmup_tokens == 10_000_000 and defaults.resume is None
             assert defaults.validate_data_only is False
+            assert defaults.mlp_type == "swiglu" and defaults.d_ff is None
         else:
             assert defaults.l2_revision == "02c85641e3d19a854be2e09139c25adaa9518063"
             assert defaults.l3_revision == "bc3b1ba986fcaef6871b9790a413b16267c2de0f"
@@ -71,7 +72,7 @@ def main():
             file.chmod(0o755)
         env = dict(os.environ)
         for key in ("PYTHON", "OUT_DIR", "DATA_DIR", "STAGE1_TOKENS", "DECAY_TOKENS",
-                    "MIX_START_TOKENS", "WARMUP_TOKENS", "GPU_ID"):
+                    "MIX_START_TOKENS", "WARMUP_TOKENS", "GPU_ID", "MLP_TYPE", "D_FF"):
             env.pop(key, None)
         log = root / "calls.jsonl"
         gpu_log = root / "gpu_calls.log"
@@ -92,17 +93,25 @@ def main():
         assert prepare[prepare.index("--tokenizer-json") + 1] == "baselines/validation/tokenizer.json"
         assert validate == ["-u", "train.py", "--data-dir", "data/ultrafineweb_3b", "--validate-data-only"]
         assert train[:2] == ["-u", "train.py"]
-        expected = {"--data-dir": "data/ultrafineweb_3b", "--out-dir": "runs/baseline_3b",
+        expected = {"--data-dir": "data/ultrafineweb_3b", "--out-dir": "runs/swiglu_3b",
                     "--stage1-tokens": "2100000000", "--decay-tokens": "900000000",
                     "--mix-start-tokens": "1500000000", "--warmup-tokens": "10000000",
                     "--micro-batch": "20", "--grad-accum": "4", "--seq-len": "2048",
-                    "--seed": "1337"}
+                    "--mlp-type": "swiglu", "--d-ff": "2048", "--seed": "1337"}
         for flag, value in expected.items():
             assert train[train.index(flag) + 1] == value, (flag, train)
         assert "--resume" not in train and "--compile" in train
         assert "--full-softmax-at-decay" in train
-        run = root / "runs/baseline_3b"
+        run = root / "runs/swiglu_3b"
         assert (run / "status").read_text().strip() == "complete"
+        subprocess.run(
+            command,
+            env=dict(env, OUT_DIR="runs/relu2_3b", MLP_TYPE="relu2", D_FF="3072"),
+            check=True, capture_output=True, text=True,
+        )
+        override_train = json.loads(log.read_text().splitlines()[-1])
+        assert override_train[override_train.index("--mlp-type") + 1] == "relu2"
+        assert override_train[override_train.index("--d-ff") + 1] == "3072"
         (run / "metrics.jsonl").touch()
         refused = subprocess.run(command, env=env, capture_output=True, text=True)
         assert refused.returncode != 0 and "already contains" in refused.stderr

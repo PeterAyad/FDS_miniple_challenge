@@ -112,10 +112,10 @@ For **Track D**, prepare the intentionally changed corpus in a new directory suc
 The published A/B reference need not be retrained after parity checks. Make and record your experimental change before launching your candidate, and use a fresh output directory. Running unchanged source is an optional reference reproduction when needed. Check configuration and CUDA availability with `bash scripts/debug.sh` before an allocated training job.
 
 ```bash
-GPU_ID=0 OUT_DIR=runs/my_candidate_3b bash scripts/train.sh
+MLP_TYPE=swiglu D_FF=2048 GPU_ID=0 OUT_DIR=runs/my_candidate_3b bash scripts/train.sh
 ```
 
-Defaults: random initialization, seed 1337, 20 sequences per microbatch, four accumulation steps, context 2048, Muon plus AdamW, BF16, FlashAttention, Liger, compiled execution, and the 3B schedule. See BASELINE.md for the measured assignment-run timing; other machines and compiler-cache states can differ. Use the course scheduler or a persistent session for long jobs.
+Defaults: random initialization, seed 1337, 20 sequences per microbatch, four accumulation steps, context 2048, SwiGLU FFN (`MLP_TYPE=swiglu`, `D_FF=2048`), Muon plus AdamW, BF16, FlashAttention, Liger, compiled execution, and the 3B schedule. Set `MLP_TYPE=relu2 D_FF=3072` for the ReLU² assignment architecture. See BASELINE.md for the measured assignment-run timing; other machines and compiler-cache states can differ. Use the course scheduler or a persistent session for long jobs.
 
 The launcher refuses to overwrite an existing run and waits if the selected GPU has a compute process. It does not reserve the GPU against another simultaneous launcher; follow the allocation system. An output-directory lock only protects that one directory.
 
@@ -128,9 +128,9 @@ python loss_plots.py runs/my_candidate_3b
 python loss_plots.py --watch runs/my_candidate_3b
 ```
 
-Outputs include `metrics.jsonl`, `status`, `train.log`, `latest.pt`, milestone checkpoints, and `final_l3_mix.pt`. The plotter writes `losses.png` and `losses.svg`. Start/validation/completion events and token counters are in the JSONL log.
+Outputs include `metrics.jsonl`, `status`, `train.log`, `latest.pt`, milestone checkpoints, `target_reached.pt` (first validation at or below the course target), and `final_l3_mix.pt`. The plotter writes `losses.png` and `losses.svg`. Start/validation/completion events and token counters are in the JSONL log.
 
-To change optimizer, architecture, batch geometry, or validation behavior, edit the corresponding student copy and record the diff. `scripts/train.sh` accepts only `--resume` as a positional option; arbitrary `train.py` flags are not forwarded as a general experiment interface. Read its actual command before modifying it. `STAGE1_TOKENS`, `DECAY_TOKENS`, `MIX_START_TOKENS`, and `WARMUP_TOKENS` are explicit environment overrides, but prepared metadata and complete mixture cycles must match.
+To change optimizer, architecture, batch geometry, or validation behavior, edit the corresponding student copy and record the diff. `scripts/train.sh` accepts only `--resume` as a positional option; arbitrary `train.py` flags are not forwarded as a general experiment interface. Read its actual command before modifying it. `STAGE1_TOKENS`, `DECAY_TOKENS`, `MIX_START_TOKENS`, `WARMUP_TOKENS`, `MLP_TYPE`, and `D_FF` are explicit environment overrides, but prepared metadata and complete mixture cycles must match. For the controlled comparison, use the parameter-matched pairs `MLP_TYPE=swiglu D_FF=2048` and `MLP_TYPE=relu2 D_FF=3072`; the selector does not enforce parity, and other architecture changes still require a recorded source edit.
 
 ## 6. Resume your own interrupted run
 
