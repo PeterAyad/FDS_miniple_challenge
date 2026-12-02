@@ -4,12 +4,13 @@ This file is the single source of truth for the MiniPLE challenge work in this r
 
 ## 0) Current State (supersedes stale run notes below)
 
-- **Branch**: `exp/swiglu-fullce`, created from `main` on `2026-12-01`; previous `solution_peter` branch deleted per user instruction. Working tree contains re-applied SwiGLU/objective/runner changes, currently uncommitted.
-- **Active app**: `ap-WHgolDMg32srRjq0SrY1Ac` (`miniple-swiglu-fullce`), launched fresh/detached `2026-12-01 19:21 CET`; created from `main` plus the re-applied changes.
-- **Config**: `OUT_DIR=runs/swiglu_fullce_3b`, `MLP_TYPE=swiglu`, `D_FF=2048`, `SAMPLED_SOFTMAX=off`, no resume, exact baseline budget/seed/data/order/validation/target.
+- **Branch**: `exp/swiglu-fullce`, created from `main` on `2026-12-01`; previous `solution_peter` branch deleted per user instruction. Re-applied SwiGLU/objective/runner changes are committed as `76a2aba`; only `AGENTS.md` is uncommitted.
+- **Apps**: original fresh run app `ap-WHgolDMg32srRjq0SrY1Ac` (`miniple-swiglu-fullce`), launched `2026-12-01 19:21 CET`, stopped manually `2026-12-01 21:57 CET`; resumed app `ap-lnaQdQqyMAGSDMfwke0db1`, launched detached `2026-12-02 09:31 CET`, active with 1 task.
+- **Config**: `OUT_DIR=runs/swiglu_fullce_3b`, `MLP_TYPE=swiglu`, `D_FF=2048`, `SAMPLED_SOFTMAX=off`, resumed from `latest.pt`, exact baseline budget/seed/data/order/validation/target.
 - **Startup verified**: `mlp: swiglu (d_ff=2048)`, `sampled softmax: off (full vocabulary for every training step)`, `trainable parameters: 146,496,016`, `total: 18,310 steps (2,999,910,400 predicted tokens)`.
 - **Label**: this is a **combined/confounded experiment** (architecture + objective). It is allowed only as a labelled combined test, not as the clean Track A one-factor architecture ablation. Compare against baseline and against the stopped ReLU²+full-CE run separately; no causal attribution yet.
-- **Status**: running; no validations/final CE recorded in this file yet. Sections 5-6B below describe historical runs and must not be treated as current.
+- **Status**: resumed `2026-12-02`, log confirms `resumed from /mnt/miniple/runs/swiglu_fullce_3b/latest.pt at optimizer step 9000` with expected config and no traceback; training continuing (last observed train step `15820/18310`, tokens `2,591,948,800`; latest validation step `15750` CE `3.0783296450972557` vs baseline `3.0796418711543083`, delta `-0.00131`). Early advantage was ~`-0.06` CE vs baseline through 10k, but it collapsed after baseline decay and the late curve is essentially tied. No `target_reached.pt` yet; rough projection remains final CE `~3.007–3.010` vs baseline final `3.008244`, i.e. tie/noise, not a clear preliminary win. `latest.pt` and `mix_start.pt` exist; no final CE. Billing after the pause settled to metered `$19.83` (compute/ephemeral apps `$19.68`, volumes `$0.15` covered by free storage), billed `$0.00`; resumed app is accruing new compute cost.
+- **Resume command used**: `MODAL_APP_NAME=miniple-swiglu-fullce OUT_DIR=runs/swiglu_fullce_3b MLP_TYPE=swiglu D_FF=2048 SAMPLED_SOFTMAX=off modal run --detach modal_train.py`; wrapper detects `latest.pt` and appends `--resume` automatically. At most one save interval is replayed. Sections 5-6B below describe historical runs and must not be treated as current.
 
 ## 1) Project Identity
 
