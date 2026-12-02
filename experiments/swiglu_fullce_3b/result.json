@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "status": "completed",
+  "track": "A (combined architecture and objective change)",
+  "run_name": "swiglu_fullce_3b",
+  "hypothesis": "A parameter-matched SwiGLU MLP improves final full-vocabulary validation CE at the same scheduled token budget; execution also changed the training objective to full softmax throughout, so architecture effects are confounded.",
+  "code_revision_or_patch": "76a2aba (training implementation); b04f985 changed AGENTS.md only. The Modal trainer did not embed a source SHA.",
+  "command": "MODAL_APP_NAME=miniple-swiglu-fullce OUT_DIR=runs/swiglu_fullce_3b MLP_TYPE=swiglu D_FF=2048 SAMPLED_SOFTMAX=off modal run --detach modal_train.py",
+  "seed": 1337,
+  "starting_condition": "Random initialization; resumed from the step-9000 latest.pt checkpoint after interruption.",
+  "base_checkpoint_sha256": null,
+  "inherited_training_tokens": 0,
+  "parameters": {
+    "unique_total_during_training": 146496016,
+    "trainable": 146496016,
+    "active_per_token": 146496016,
+    "auxiliary": 0,
+    "deployed": 146496016
+  },
+  "data": {
+    "manifest": "data-3b-v1; data fingerprint 4a82930e7bf492ed1b3e01e7d20327c010858821fb4c4404cf19296fda34f16c",
+    "tokenizer_sha256": "78025606dd6a505cd74f4b187866bf5540ee83239131aa2f1ddefdfd2e104272",
+    "validation_sha256": "cd9b0e5cbf20e45922905d249a1dfe397d66abe886aa622d2632eaeb604e81a8",
+    "sources_and_revisions": [
+      "Prepared data-3b-v1 corpus; verified at Modal startup against the frozen data and validation/tokenizer artifacts."
+    ],
+    "mixture_by_token_count": {
+      "stage1_l2": 1499955200,
+      "stable_l2_qa_style": "599982080 scheduled tokens using the 75/12.5/12.5 pattern",
+      "cooldown_l2_qa_style": "899973120 scheduled tokens using the 50/25/25 pattern"
+    },
+    "nonpadding_token_exposures": 3093299200,
+    "replayed_tokens": 93388800,
+    "auxiliary_prediction_events": 0,
+    "sft_unmasked_response_tokens": null
+  },
+  "training": {
+    "effective_batch_tokens": 163840,
+    "context_length": 2048,
+    "scheduled_updates": 18310,
+    "scheduled_token_budget": 2999910400,
+    "actual_optimizer_updates_including_replay": 18880,
+    "optimizer_and_schedule": "Muon peak LR 8e-4, AdamW peak LR 6e-4; 10M-token requested warmup; 2.1B-token stage 1; 0.9B-token decay; 18,310 scheduled steps. Full-vocabulary softmax for every training update.",
+    "training_objective": "Full-vocabulary softmax for all training updates; this differs from the supplied baseline's sampled-softmax stable phase.",
+    "precision": "BF16",
+    "eval_grid_tokens": 40960000,
+    "all_attempts_gpu_hours": null
+  },
+  "evaluation": {
+    "final_ce": 3.0103141739964485,
+    "baseline_final_ce": 3.0082439556717873,
+    "delta_vs_baseline": 0.002070218324661255,
+    "final_perplexity": 20.293774700094804,
+    "target_ce": 3.0082439556717873,
+    "target_reached": false,
+    "preceding_evaluation": {
+      "step": 18250,
+      "scheduled_tokens": 2990080000,
+      "candidate_ce": 3.010546885430813,
+      "baseline_ce": 3.0084694176912308
+    },
+    "qualifying_evaluation": null,
+    "actual_evaluation_token_positions": [
+      40960000, 81920000, 122880000, 163840000, 204800000, 245760000,
+      286720000, 327680000, 368640000, 409600000, 450560000, 491520000,
+      532480000, 573440000, 614400000, 655360000, 696320000, 737280000,
+      778240000, 819200000, 860160000, 901120000, 942080000, 983040000,
+      1024000000, 1064960000, 1105920000, 1146880000, 1187840000,
+      1228800000, 1269760000, 1310720000, 1351680000, 1392640000,
+      1433600000, 1474560000, 1515520000, 1556480000, 1597440000,
+      1638400000, 1679360000, 1720320000, 1761280000, 1802240000,
+      1843200000, 1884160000, 1925120000, 1966080000, 2007040000,
+      2048000000, 2088960000, 2129920000, 2170880000, 2211840000,
+      2252800000, 2293760000, 2334720000, 2375680000, 2416640000,
+      2457600000, 2498560000, 2539520000, 2580480000, 2621440000,
+      2662400000, 2703360000, 2744320000, 2785280000, 2826240000,
+      2867200000, 2908160000, 2949120000, 2990080000, 2999910400
+    ],
+    "checkpoint_sha256": "88fc332304a8277aa8f78e51b943ff416843d6fa2a8e74aca693a5e86b696e03",
+    "benchmark_outputs": [],
+    "task_specific_outputs": [],
+    "test_set_status": "Public frozen development validation only; candidate four-task zero-shot benchmarks not run; no instructor-held-out test set."
+  },
+  "timing": {
+    "definition": "Trainer-process time from the two start events to interruption/completion, excluding Modal startup/queueing and the overnight pause; not a Track C measurement.",
+    "process_to_target_seconds": null,
+    "process_to_final_validation_seconds": 17819.06066441536,
+    "training_start_to_target_seconds": null,
+    "compile_cache_policy": "torch.compile(mode=max-autotune-no-cudagraphs) enabled in both segments; cold/warm cache policy not recorded.",
+    "segments_and_interruptions": [
+      {
+        "app_id": "ap-WHgolDMg32srRjq0SrY1Ac",
+        "trainer_start_local": "2026-12-01 19:26:40 CET",
+        "stopped_local": "2026-12-01 21:57:36 CET",
+        "last_step": 9570,
+        "elapsed_seconds": 9055.56
+      },
+      {
+        "app_id": "ap-lnaQdQqyMAGSDMfwke0db1",
+        "trainer_start_local": "2026-12-02 09:36:05 CET",
+        "completed_local": "2026-12-02 12:02:09 CET",
+        "resumed_from_step": 9000,
+        "final_step": 18310,
+        "elapsed_seconds": 8763.50
+      }
+    ],
+    "preprocessing_seconds": null,
+    "peak_allocated_gib": null,
+    "peak_reserved_gib": null
+  },
+  "environment": {
+    "gpu_model_and_uuid": "1x NVIDIA A100-SXM4-40GB; GPU UUID not recorded.",
+    "gpu_power_clock_policy": null,
+    "driver_cuda_pytorch": "CUDA 12.8; PyTorch 2.8.0+cu128.",
+    "package_versions_file": "FlashAttention 2.8.3.post1; Liger 0.8.4; complete package freeze not captured for this run.",
+    "cpu_ram_storage": "8 CPU; 32 GiB RAM; Modal volume miniple-store v2.",
+    "compile_and_thread_settings": "torch.compile enabled, mode=max-autotune-no-cudagraphs; gradient checkpointing disabled."
+  },
+  "correctness_checks": [
+    "Modal startup verified prepared training data and frozen validation/tokenizer artifacts.",
+    "Final validation used 128 sequences × 2,048 tokens, full vocabulary, batch size 20, CUDA BF16.",
+    "Final checkpoint hash recorded and a follow-up validation app reproduced the saved CE."
+  ],
+  "limitations": [
+    "Combined architecture and objective change; no causal SwiGLU-only comparison.",
+    "Single seed and public development validation set.",
+    "No candidate zero-shot benchmark results.",
+    "570 optimizer updates (93,388,800 token exposures) replayed after resume; actual exposures exceeded the scheduled budget.",
+    "Modal wall allocation time, GPU UUID, separate allocated/reserved memory, and per-run billing were not recorded."
+  ]
+}

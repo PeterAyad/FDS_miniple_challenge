@@ -4,13 +4,13 @@ This file is the single source of truth for the MiniPLE challenge work in this r
 
 ## 0) Current State (supersedes stale run notes below)
 
-- **Branch**: `exp/swiglu-fullce`, created from `main` on `2026-12-01`; previous `solution_peter` branch deleted per user instruction. Re-applied SwiGLU/objective/runner changes are committed as `76a2aba`; only `AGENTS.md` is uncommitted.
-- **Apps**: original fresh run app `ap-WHgolDMg32srRjq0SrY1Ac` (`miniple-swiglu-fullce`), launched `2026-12-01 19:21 CET`, stopped manually `2026-12-01 21:57 CET`; resumed app `ap-lnaQdQqyMAGSDMfwke0db1`, launched detached `2026-12-02 09:31 CET`, active with 1 task.
-- **Config**: `OUT_DIR=runs/swiglu_fullce_3b`, `MLP_TYPE=swiglu`, `D_FF=2048`, `SAMPLED_SOFTMAX=off`, resumed from `latest.pt`, exact baseline budget/seed/data/order/validation/target.
-- **Startup verified**: `mlp: swiglu (d_ff=2048)`, `sampled softmax: off (full vocabulary for every training step)`, `trainable parameters: 146,496,016`, `total: 18,310 steps (2,999,910,400 predicted tokens)`.
-- **Label**: this is a **combined/confounded experiment** (architecture + objective). It is allowed only as a labelled combined test, not as the clean Track A one-factor architecture ablation. Compare against baseline and against the stopped ReLU²+full-CE run separately; no causal attribution yet.
-- **Status**: resumed `2026-12-02`, log confirms `resumed from /mnt/miniple/runs/swiglu_fullce_3b/latest.pt at optimizer step 9000` with expected config and no traceback; training continuing (last observed train step `15820/18310`, tokens `2,591,948,800`; latest validation step `15750` CE `3.0783296450972557` vs baseline `3.0796418711543083`, delta `-0.00131`). Early advantage was ~`-0.06` CE vs baseline through 10k, but it collapsed after baseline decay and the late curve is essentially tied. No `target_reached.pt` yet; rough projection remains final CE `~3.007–3.010` vs baseline final `3.008244`, i.e. tie/noise, not a clear preliminary win. `latest.pt` and `mix_start.pt` exist; no final CE. Billing after the pause settled to metered `$19.83` (compute/ephemeral apps `$19.68`, volumes `$0.15` covered by free storage), billed `$0.00`; resumed app is accruing new compute cost.
-- **Resume command used**: `MODAL_APP_NAME=miniple-swiglu-fullce OUT_DIR=runs/swiglu_fullce_3b MLP_TYPE=swiglu D_FF=2048 SAMPLED_SOFTMAX=off modal run --detach modal_train.py`; wrapper detects `latest.pt` and appends `--resume` automatically. At most one save interval is replayed. Sections 5-6B below describe historical runs and must not be treated as current.
+- **Branch**: `exp/swiglu-fullce`, based on `main`; latest commit `b04f985`. The training implementation is from `76a2aba`; `b04f985` only updates this instruction file.
+- **Latest experiment**: completed full-vocabulary SwiGLU run in Modal volume `miniple-store:/runs/swiglu_fullce_3b/`; report and downloaded raw evidence are under `experiments/swiglu_fullce_3b/`.
+- **Result**: step 18,310 final CE `3.0103141739964485`, perplexity `20.293774700094804`, versus baseline target `3.0082439556717873` (delta `+0.0020702183`; target not reached). This is a **combined/confounded experiment**: SwiGLU architecture plus full-softmax training at every step, unlike the supplied baseline's sampled-softmax stable phase. It is not a clean architecture-only Track A result.
+- **Budget and replay**: final scheduled endpoint was exactly 18,310 steps / 2,999,910,400 tokens. The first app reached step 9,570, then resumed from the step-9,000 checkpoint, replaying 570 updates (93,388,800 additional token exposures); total exposures including replay were 3,093,299,200. The curve has duplicate validation records at steps 9,250 and 9,500 due to this replay; preserve raw logs and deduplicate by step for comparisons.
+- **Apps**: training app `ap-WHgolDMg32srRjq0SrY1Ac` stopped manually on 2026-12-01; resume app `ap-lnaQdQqyMAGSDMfwke0db1` completed on 2026-12-02. Post-run validation app `ap-rJdWL8FqtCX1bFp198k5Gf` failed to import `modal_train`; follow-up app `ap-LbXArUjOjkPsRV74bB9bI7` completed validation successfully. These apps are stopped.
+- **Environment**: one NVIDIA A100-40GB, 8 CPU, 32 GiB RAM; BF16, PyTorch 2.8.0+cu128, FlashAttention 2.8.3.post1, Liger 0.8.4. Trainer-process elapsed time across both segments was about 4.95 hours; this is not Track C timing evidence. The latest account-level Modal billing summary is not attributable to this run alone.
+- **Final artifacts**: checkpoint SHA256 `88fc332304a8277aa8f78e51b943ff416843d6fa2a8e74aca693a5e86b696e03`; the checkpoint remains on the Modal volume. Candidate zero-shot benchmark results were not generated. Sections 5-11 retain implementation notes and historical context; use the experiment report for the latest verified status.
 
 ## 1) Project Identity
 
@@ -22,11 +22,12 @@ This file is the single source of truth for the MiniPLE challenge work in this r
 
 ## 2) Track We Are Following (and Why)
 
-**Primary track: Track A - Quality at equal token budget.**
+**Research objective: Track A - Quality at equal scheduled token budget.**
 
 - **Goal**: beat the unchanged 3B ReLU² baseline on final full-vocabulary next-token cross-entropy, at the exact same token budget.
 - **Target**: final validation CE **strictly below `3.0082439556717873`** (baseline `baselines/3b/validation.json`, step 18,310, 2,999,910,400 tokens).
-- **Why Track A**: the experiment is a parameter-matched architecture change (SwiGLU vs ReLU²) starting from random weights, with identical data/schedule/seed/validation protocol. That is a direct Track A comparison. The hypothesis is lower CE at equal tokens, not fewer tokens or faster wall-clock.
+- **Latest evidence label**: the completed SwiGLU run is a combined architecture/objective experiment because it used full softmax throughout, unlike the baseline's sampled-softmax stable phase. Its equal-scheduled-token endpoint is useful Track A evidence for that combined recipe, but it is not a clean one-factor architecture ablation.
+- **Success criterion**: lower final CE at the exact endpoint, not fewer tokens or faster wall-clock. The latest candidate missed the baseline target; see `experiments/swiglu_fullce_3b/REPORT.md`.
 - **Why not Track B as primary**: `target_reached.pt` (first CE <= baseline target) is useful secondary token-efficiency evidence, but Track A requires the final CE at the exact 18,310-step budget. A crossing before final is not a Track A win by itself.
 - **Why not Track C**: Track C requires RTX 3090 or matched hardware and matched timing policy. Our full runs were on Modal **A100-40GB** (different hardware/software/cache/timer boundary). A100 timings are not Track C evidence.
 - **Why not Track D/E/F**: no data-mixture change (Track D), no pretrained-weight fine-tuning stage (Track E), no Italian adaptation (Track F). A-D start from random weights.
@@ -65,7 +66,7 @@ This file is the single source of truth for the MiniPLE challenge work in this r
 
 Full per-250-step baseline values are in `baselines/3b/metrics.jsonl`.
 
-## 5) Current Experiment: Parameter-Matched SwiGLU (Track A)
+## 5) SwiGLU Implementation Notes (Parameter-Matched Architecture)
 
 ### Hypothesis
 Replacing ReLU² with SwiGLU improves representational efficiency (gating) at equal parameter count and equal token budget, yielding lower final full-vocabulary validation CE.
@@ -84,7 +85,7 @@ Replacing ReLU² with SwiGLU improves representational efficiency (gating) at eq
 - Full test suite: `48 tests OK` in `/opt/miniforge3/envs/modified-torch-env/bin/python` (torch 2.14.0+cu130, local CUDA available).
 - Modal smoke test app `ap-9evMGiOnUCElozjcRXuXH3` (stopped): ran 48 tests OK on A100; reported `torch 2.8.0+cu128`, `flash_attn 2.8.3.post1`, `NVIDIA A100-SXM4-40GB`.
 
-## 6) Modal Run (Current / Most Recent Full Attempt)
+## 6) Historical Partial Run: Sampled-Softmax SwiGLU
 
 - **Platform**: Modal (modal.com), not `models.com`. Starter plan includes $30/month compute credits; payment method required; workspace budget should be capped at $30.
 - **App**: `ap-pKzeqXrexjuFuB4WC1M3sj` (`miniple-swiglu`), launched `modal run --detach modal_train.py` from repo root.
@@ -183,7 +184,7 @@ These are advisory opinions, not verified results. They were given after sharing
 | What not to do | No baseline/val/data/seed/schedule/target changes; no Track C claim on A100; no sampled-vs-val CE comparison; no final CE extrapolation; no p-values over correlated checkpoints. | Strong agreement. |
 | Schedule/width variants | Possible one-factor follow-ups only after clean completion; require matched controls and careful labeling. | Low priority given remaining credit and unresolved main run. |
 
-## 8) Resume Decision: Why Resume, and Why a 0.003 Gate Is Not "Chasing 0.003"
+## 8) Pre-Resume Rationale (Historical)
 
 **We are not resuming because 0.003 CE is a big effect. It is not.** 0.003 CE is tiny - roughly the observed validation noise scale (delta SD ~0.0022) and far below any claimable margin on a single seed.
 
@@ -208,7 +209,7 @@ These are advisory opinions, not verified results. They were given after sharing
 
 - **Local**: RTX 2060 6GB cannot run full 3B recipe; local conda env `/opt/miniforge3/envs/modified-torch-env/bin/python`, torch 2.14.0+cu130.
 - **Modal**: A100-40GB $2.10/hr, 8 CPU $0.0473/core/hr, 32GiB $0.008/GiB/hr, volume $0.09/GiB/month. Effective ~$2.73/hr. $30 Starter credit; workspace budget cap $30 recommended.
-- **Current spend**: ~$9.64 used on stopped run; ~$20.36 remaining (verify live). Finish same run est. ~$3-4; fresh full run est. ~$12-13.
+- **Latest billing summary**: $26.57 metered, offset by $26.42 credits and $0.15 free storage, $0 billed; this is account-wide and includes other apps, not a per-run cost.
 - **Billing facts**: detached jobs bill while running; `modal app stop <app-id> --yes` stops compute. Volumes persist. No continuous web dashboard monitoring available through CLI except `modal app list/logs` and `modal volume`.
 
 ## 10) Operational Commands (Quick Ref)
@@ -223,20 +224,19 @@ python3 scripts/verify_artifacts.py --checkpoints none
 ### Modal
 ```bash
 modal app list
-modal app logs ap-pKzeqXrexjuFuB4WC1M3sj --tail 200
-modal volume ls miniple-store /runs/swiglu_3b
-modal volume get miniple-store /runs/swiglu_3b/metrics.jsonl -
+modal app logs ap-lnaQdQqyMAGSDMfwke0db1 --tail 200
+modal volume ls miniple-store /runs/swiglu_fullce_3b
+modal volume get miniple-store /runs/swiglu_fullce_3b/metrics.jsonl -
 modal billing summary
-modal app stop ap-pKzeqXrexjuFuB4WC1M3sj --yes   # only if needed
 ```
 
 ### Download / evaluate after completion
 ```bash
 mkdir -p runs
-modal volume get miniple-store /runs/swiglu_3b ./runs/swiglu_3b
-python scripts/evaluate_loss.py --checkpoint runs/swiglu_3b/final_l3_mix.pt --data-dir baselines/validation --batch-size 20 --out runs/swiglu_3b/validation.json
-python scripts/evaluate.py --checkpoint runs/swiglu_3b/final_l3_mix.pt --data-dir baselines/validation --batch-size 8 --out runs/swiglu_3b/evaluation.json
-python loss_plots.py runs/swiglu_3b
+modal volume get miniple-store /runs/swiglu_fullce_3b ./runs/swiglu_fullce_3b
+python scripts/evaluate_loss.py --checkpoint runs/swiglu_fullce_3b/final_l3_mix.pt --data-dir baselines/validation --batch-size 20 --out runs/swiglu_fullce_3b/validation.json
+python scripts/evaluate.py --checkpoint runs/swiglu_fullce_3b/final_l3_mix.pt --data-dir baselines/validation --batch-size 8 --out runs/swiglu_fullce_3b/evaluation.json
+python loss_plots.py runs/swiglu_fullce_3b
 ```
 
 ### Resume caveats

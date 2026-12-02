@@ -25,6 +25,15 @@
 - Primary references and code revisions: Shazeer (2020), *GLU Variants Improve Transformer* (https://arxiv.org/abs/2002.05202); MiniPLE starter baseline (`ab78ea34b49edc000e8dc05128857ce6b036c721`).
 - Known risks or uncertainties: Single-seed variance at 3B scale; `SwiGLUMLP` adds one extra linear projection per layer (`gate_proj`, `up_proj`, `fc2`), which could slightly affect kernel fusion or Muon Newton-Schulz bucket count compared to `ReLU2MLP`. The expected peak-VRAM and equal-throughput figures are estimates and must be confirmed by the first logging interval.
 
+## Execution outcome (2026-12-02)
+
+The completed run did **not** follow the proposal's planned sampled-softmax objective: `SAMPLED_SOFTMAX=off` used full-vocabulary softmax for every training update. This changes both the FFN architecture and the training objective relative to the supplied baseline, which uses sampled softmax during its stable phase and full softmax during decay. Treat this as a combined experiment, not evidence isolating the SwiGLU architecture.
+
+- Command: `MODAL_APP_NAME=miniple-swiglu-fullce OUT_DIR=runs/swiglu_fullce_3b MLP_TYPE=swiglu D_FF=2048 SAMPLED_SOFTMAX=off modal run --detach modal_train.py`
+- The first app stopped at step 9,570. The resumed app restored `latest.pt` at step 9,000 and completed step 18,310; 570 updates (93,388,800 token exposures) were replayed. The final scheduled budget was 2,999,910,400 tokens; total exposures including replay were 3,093,299,200.
+- Final frozen validation: CE `3.0103141739964485`, perplexity `20.293774700094804`; baseline CE `3.0082439556717873`; delta `+0.002070218324661255`. The target was not reached. No candidate zero-shot benchmark evaluation was produced.
+- Full report, machine-readable result, raw metrics, logs, and evaluation output: [`experiments/swiglu_fullce_3b/`](experiments/swiglu_fullce_3b/).
+
 ## Reproduction
 
 - Environment and parity:
@@ -50,5 +59,5 @@
 | Run | Change / hypothesis | Seed | Tokens | GPU-hours | Result / status | Next decision |
 |---|---|---:|---:|---:|---|---|
 | control (`baselines/3b`) | Supplied ReLU² (`d_ff=3072`) baseline | 1337 | 2,999,910,400 | 10.58 | CE `3.008244` (supplied) | Compare against candidate |
-| candidate (`runs/swiglu_3b`) | SwiGLU (`d_ff=2048`, 146,496,016 params) | 1337 | 2,999,910,400 | ~10.6 est. | Not yet run (ready on RTX 3090) | Run early-gated full 3B |
+| candidate (`runs/swiglu_fullce_3b`) | SwiGLU (`d_ff=2048`) plus full-softmax objective throughout | 1337 | 2,999,910,400 scheduled; 3,093,299,200 exposures including replay | 4.95 trainer-process hours; GPU allocation time not separately attributed | Final CE `3.010314`; target missed; combined/confounded result | Run matched-objective comparison before attributing effects |
 | ablation | Matched ReLU² (`MLP_TYPE=relu2 D_FF=3072`) on identical env if software/hardware differs | 1337 | 2,999,910,400 | ~10.6 est. | Optional / pending budget | Run if needed for strict parity |
