@@ -115,7 +115,7 @@ The published A/B reference need not be retrained after parity checks. Make and 
 GPU_ID=0 OUT_DIR=runs/my_candidate_3b bash scripts/train.sh
 ```
 
-Defaults: random initialization, seed 1337, 20 sequences per microbatch, four accumulation steps, context 2048, Muon plus AdamW, BF16, FlashAttention, Liger, compiled execution, and the 3B schedule. See BASELINE.md for the measured assignment-run timing; other machines and compiler-cache states can differ. Use the course scheduler or a persistent session for long jobs.
+Defaults: random initialization, seed 1337, 20 sequences per microbatch, four accumulation steps, context 2048, Muon plus AdamW, BF16, FlashAttention, Liger, compiled execution, and the 3B schedule. `DATA_SCHEDULE` (default `baseline`) selects the data-order schedule; `baseline` preserves the original order, and `l3_early_l2_cooldown` is an opt-in Track D variant that moves the L3 mix window earlier and uses pure L2 cooldown (same per-file token totals, LR/seed/loss/validation unchanged). See BASELINE.md for the measured assignment-run timing; other machines and compiler-cache states can differ. Use the course scheduler or a persistent session for long jobs.
 
 The launcher refuses to overwrite an existing run and waits if the selected GPU has a compute process. It does not reserve the GPU against another simultaneous launcher; follow the allocation system. An output-directory lock only protects that one directory.
 

@@ -45,9 +45,17 @@ def save_loss_plots(out_dir: Path) -> None:
     start = next((r for r in records if r.get("event") == "start"), {})
     schedule = start.get("schedule", {})
     for ax, title in zip(axes, ("Training CE (candidate-dependent)", "Full-vocabulary L2 validation CE")):
-        for key, label in (("mix_start_scheduled_tokens", "Data mix"),
-                           ("stage1_scheduled_tokens", "Cooldown / full softmax")):
-            boundary = schedule.get(key, 0)
+        data_schedule = schedule.get("data_schedule", "baseline")
+        boundaries = []
+        if data_schedule == "l3_early_l2_cooldown":
+            w = schedule.get("data_mix_boundary_step") or schedule.get("l3_window_start_step")
+            if w:
+                boundaries.append((int(w) * int(schedule.get("tokens_per_step", 0)), "L3 window start (W)"))
+            boundaries.append((schedule.get("stage1_scheduled_tokens", 0), "Cooldown / pure L2"))
+        else:
+            boundaries.append((schedule.get("mix_start_scheduled_tokens", 0), "Data mix"))
+            boundaries.append((schedule.get("stage1_scheduled_tokens", 0), "Cooldown / full softmax"))
+        for boundary, label in boundaries:
             if 0 < boundary <= current:
                 ax.axvline(boundary / 1e9, color="gray", linestyle="--", alpha=.6)
                 ax.text(boundary / 1e9, .98, label, rotation=90, va="top", fontsize=7,

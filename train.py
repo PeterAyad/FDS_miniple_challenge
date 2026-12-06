@@ -141,6 +141,184 @@ class DecayMixtureLoader:
                 self.loaders[name].load_state_dict(loader_state)
 
 
+def baseline_source_microbatches(
+    *,
+    stage1_steps: int,
+    decay_steps: int,
+    mix_start_steps: int,
+    grad_accum: int,
+) -> dict[str, int]:
+    """Count microbatches per logical source for the default baseline schedule."""
+    stable_mix_steps = stage1_steps - mix_start_steps
+    counts = {"stage1_l2": mix_start_steps * grad_accum, "decay_l2": 0, "qa": 0, "style": 0}
+    for steps, pattern in (
+        (stable_mix_steps, DecayMixtureLoader.stable_pattern),
+        (decay_steps, DecayMixtureLoader.cooldown_pattern),
+    ):
+        cycles, remainder = divmod(steps * grad_accum, len(pattern))
+        for source in ("l2", "qa", "style"):
+            n = cycles * pattern.count(source) + pattern[:remainder].count(source)
+            if source == "l2":
+                counts["decay_l2"] += n
+            else:
+                counts[source] += n
+    return counts
+
+
+def build_data_schedule_plan(
+    *,
+    data_schedule: str,
+    stage1_tokens: int,
+    decay_tokens: int,
+    mix_start_tokens: int,
+    warmup_tokens: int,
+    micro_batch: int,
+    grad_accum: int,
+    seq_len: int,
+) -> dict[str, Any]:
+    """Resolve phase boundaries and per-file microbatch totals for a data schedule.
+
+    This is the single source of truth used by training, dry-run printing, and tests.
+    It only computes the order/boundary plan; it does not read data or touch a model.
+    """
+    tokens_per_step = micro_batch * seq_len * grad_accum
+    if tokens_per_step <= 0:
+        raise ValueError("tokens_per_step must be positive")
+    if stage1_tokens < tokens_per_step or decay_tokens < tokens_per_step:
+        raise ValueError(
+            "Each stage token budget must be at least one optimizer update "
+            f"({tokens_per_step:,} tokens with the current batch geometry)."
+        )
+    stage1_steps = stage1_tokens // tokens_per_step
+    decay_steps = decay_tokens // tokens_per_step
+    total_steps = stage1_steps + decay_steps
+    mix_start_steps = mix_start_tokens // tokens_per_step
+    if not 0 < mix_start_steps <= stage1_steps:
+        raise ValueError("--mix-start-tokens must fall at or before the learning-rate cooldown")
+    stable_mix_steps = stage1_steps - mix_start_steps
+    if (
+        stable_mix_steps * grad_accum % len(DecayMixtureLoader.stable_pattern)
+        or decay_steps * grad_accum % len(DecayMixtureLoader.cooldown_pattern)
+    ):
+        raise ValueError("Token budgets and accumulation must complete both data-mixture cycles")
+
+    baseline_counts = baseline_source_microbatches(
+        stage1_steps=stage1_steps,
+        decay_steps=decay_steps,
+        mix_start_steps=mix_start_steps,
+        grad_accum=grad_accum,
+    )
+
+    warmup_steps = max(1, math.ceil(warmup_tokens / tokens_per_step))
+    if warmup_steps >= stage1_steps:
+        raise ValueError(
+            f"Warmup ({warmup_steps:,} steps / {warmup_steps * tokens_per_step:,} tokens) must finish before "
+            f"the stable stage ends ({stage1_steps:,} steps). Reduce --warmup-tokens."
+        )
+
+    plan: dict[str, Any] = {
+        "data_schedule": data_schedule,
+        "micro_batch": micro_batch,
+        "grad_accum": grad_accum,
+        "seq_len": seq_len,
+        "tokens_per_step": tokens_per_step,
+        "stage1_steps": stage1_steps,
+        "decay_steps": decay_steps,
+        "total_steps": total_steps,
+        "mix_start_steps": mix_start_steps,  # baseline arg/metadata boundary (kept for compatibility)
+        "mix_start_scheduled_tokens": mix_start_steps * tokens_per_step,
+        "stage1_scheduled_tokens": stage1_steps * tokens_per_step,
+        "decay_scheduled_tokens": decay_steps * tokens_per_step,
+        "total_scheduled_tokens": total_steps * tokens_per_step,
+        "warmup_steps": warmup_steps,
+        "warmup_scheduled_tokens": warmup_steps * tokens_per_step,
+        "warmup_tokens_requested": warmup_tokens,
+        "baseline_source_microbatches": baseline_counts,
+    }
+
+    if data_schedule == "baseline":
+        plan.update(
+            {
+                "data_mix_boundary_step": mix_start_steps,
+                "stable_pattern": DecayMixtureLoader.stable_pattern,
+                "cooldown_pattern": DecayMixtureLoader.cooldown_pattern,
+                "source_microbatches": dict(baseline_counts),
+                "phase_boundaries": [
+                    {"name": "A_l2_only", "start_step": 0, "end_step_exclusive": mix_start_steps, "source": "stage1_l2.bin"},
+                    {"name": "B_stable_mix", "start_step": mix_start_steps, "end_step_exclusive": stage1_steps,
+                     "pattern": DecayMixtureLoader.stable_pattern, "l2_source": "decay_l2.bin"},
+                    {"name": "C_cooldown_mix", "start_step": stage1_steps, "end_step_exclusive": total_steps,
+                     "pattern": DecayMixtureLoader.cooldown_pattern, "l2_source": "decay_l2.bin"},
+                ],
+            }
+        )
+        return plan
+
+    if data_schedule != "l3_early_l2_cooldown":
+        raise ValueError(f"Unsupported data schedule: {data_schedule}")
+
+    l3_mb = baseline_counts["qa"] + baseline_counts["style"]
+    window_mb = 2 * l3_mb
+    if window_mb % grad_accum != 0:
+        raise ValueError(
+            f"Variant window microbatches ({window_mb}) must be divisible by grad_accum ({grad_accum})"
+        )
+    if window_mb % len(DecayMixtureLoader.cooldown_pattern) != 0:
+        raise ValueError(
+            "Variant window microbatches must complete cooldown_pattern cycles "
+            f"(got {window_mb}, pattern length {len(DecayMixtureLoader.cooldown_pattern)})"
+        )
+    window_steps = window_mb // grad_accum
+    w = stage1_steps - window_steps
+    if w <= 0:
+        raise ValueError("Variant L3 window does not fit inside the stable stage")
+    if w <= warmup_steps:
+        raise ValueError(
+            f"Variant phase-A boundary W={w} ({w * tokens_per_step:,} tokens) must be after warmup "
+            f"({warmup_steps} steps / {warmup_steps * tokens_per_step:,} tokens)"
+        )
+    # Phase B uses cooldown_pattern where "l2" reads from stage1_l2 loader continuing sequentially.
+    variant_counts = {
+        "stage1_l2": w * grad_accum,
+        "decay_l2": 0,
+        "qa": 0,
+        "style": 0,
+    }
+    cycles, remainder = divmod(window_steps * grad_accum, len(DecayMixtureLoader.cooldown_pattern))
+    for source in ("l2", "qa", "style"):
+        n = cycles * DecayMixtureLoader.cooldown_pattern.count(source) + DecayMixtureLoader.cooldown_pattern[:remainder].count(source)
+        if source == "l2":
+            variant_counts["stage1_l2"] += n
+        else:
+            variant_counts[source] += n
+    variant_counts["decay_l2"] += decay_steps * grad_accum
+    if variant_counts != baseline_counts:
+        raise AssertionError(
+            "Variant per-file microbatch totals do not match baseline: "
+            f"baseline={baseline_counts} variant={variant_counts}"
+        )
+
+    plan.update(
+        {
+            "data_mix_boundary_step": w,
+            "l3_window_start_step": w,
+            "l3_window_steps": window_steps,
+            "l3_window_microbatches": window_mb,
+            "stable_pattern": DecayMixtureLoader.cooldown_pattern,  # used only inside the mix window
+            "cooldown_pattern": DecayMixtureLoader.cooldown_pattern,
+            "source_microbatches": variant_counts,
+            "phase_boundaries": [
+                {"name": "A_l2_only", "start_step": 0, "end_step_exclusive": w, "source": "stage1_l2.bin"},
+                {"name": "B_l3_mix_early", "start_step": w, "end_step_exclusive": stage1_steps,
+                 "pattern": DecayMixtureLoader.cooldown_pattern, "l2_source": "stage1_l2.bin (continuing)"},
+                {"name": "C_l2_cooldown", "start_step": stage1_steps, "end_step_exclusive": total_steps,
+                 "source": "decay_l2.bin"},
+            ],
+        }
+    )
+    return plan
+
+
 def parse_args():
     p = argparse.ArgumentParser(
         description="Train MiniPLE PLE64 (146.5M with learned sinks) with Ultra-FineWeb L2 -> L3 decay curriculum"
@@ -149,6 +327,25 @@ def parse_args():
     p.add_argument("--out-dir", type=Path, default=Path("runs/baseline_3b"))
     p.add_argument("--validate-data-only", action="store_true",
                    help="Validate prepared data on CPU and exit without initializing training")
+    p.add_argument(
+        "--data-schedule",
+        choices=["baseline", "l3_early_l2_cooldown"],
+        default="baseline",
+        help="Data-order schedule. baseline preserves the original L2->L3-mix->cooldown order; "
+             "l3_early_l2_cooldown moves the L3 mix window earlier and uses pure L2 cooldown.",
+    )
+    p.add_argument(
+        "--print-data-schedule",
+        action="store_true",
+        help="Print the resolved data schedule (phase boundaries and per-file microbatch totals) "
+             "and exit without initializing a model or GPU.",
+    )
+    p.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help="Stop after this many optimizer steps (smoke/debug only; does not change the planned schedule).",
+    )
 
     p.add_argument("--stage1-tokens", type=int, default=2_100_000_000)
     p.add_argument("--decay-tokens", type=int, default=900_000_000)
@@ -458,6 +655,123 @@ def restore_loader_states(state, stage1, decay_l3, decay_l2, val, sampled_builde
         sampled_builder.load_state_dict(state["sampled_softmax"])
 
 
+def _loader_positions(loader_states: dict[str, Any] | None) -> dict[str, int | None]:
+    out: dict[str, int | None] = {}
+    for name in ("stage1", "decay_l3", "decay_l2", "val"):
+        state = (loader_states or {}).get(name)
+        out[name] = None if state is None else int(state.get("pos", -1))
+    decay_l3 = (loader_states or {}).get("decay_l3", {})
+    l2 = decay_l3.get("loaders", {}).get("l2")
+    out["decay_l3.l2"] = None if l2 is None else int(l2.get("pos", -1))
+    return out
+
+
+def format_data_schedule_plan(plan: dict[str, Any]) -> str:
+    lines = [
+        f"data_schedule: {plan['data_schedule']}",
+        f"tokens/update: {plan['tokens_per_step']:,} (micro_batch={plan['micro_batch']} seq_len={plan['seq_len']} grad_accum={plan['grad_accum']})",
+        f"steps: total={plan['total_steps']:,} stage1={plan['stage1_steps']:,} decay={plan['decay_steps']:,} warmup={plan['warmup_steps']:,}",
+        f"mix_start_steps (baseline arg): {plan['mix_start_steps']:,} ({plan['mix_start_scheduled_tokens']:,} tokens)",
+        f"data_mix_boundary_step (effective): {plan['data_mix_boundary_step']:,}",
+    ]
+    if plan["data_schedule"] == "l3_early_l2_cooldown":
+        lines.append(
+            f"l3_window: start={plan['l3_window_start_step']:,} steps={plan['l3_window_steps']:,} "
+            f"microbatches={plan['l3_window_microbatches']:,} (end={plan['stage1_steps']:,})"
+        )
+    lines.append("phases:")
+    for phase in plan["phase_boundaries"]:
+        extra = []
+        for k in ("source", "pattern", "l2_source"):
+            if k in phase:
+                extra.append(f"{k}={phase[k]}")
+        lines.append(
+            f"  - {phase['name']}: [{phase['start_step']:,}, {phase['end_step_exclusive']:,}) steps "
+            + (" ".join(extra))
+        )
+    lines.append("per-file microbatch totals (40960 tokens each):")
+    for name in ("stage1_l2", "decay_l2", "qa", "style"):
+        count = int(plan["source_microbatches"][name])
+        lines.append(f"  - {name}: {count:,} microbatches ({count * plan['micro_batch'] * plan['seq_len']:,} tokens)")
+    lines.append("baseline per-file microbatch totals (for parity check):")
+    for name in ("stage1_l2", "decay_l2", "qa", "style"):
+        count = int(plan["baseline_source_microbatches"][name])
+        lines.append(f"  - {name}: {count:,} microbatches ({count * plan['micro_batch'] * plan['seq_len']:,} tokens)")
+    return "\n".join(lines)
+
+
+def simulate_data_schedule(plan: dict[str, Any]) -> dict[str, Any]:
+    """Simulate source order for all steps without loading data or models.
+
+    Returns per-file microbatch totals and the sequence of (step, phase, source_name)
+    boundaries for verification/tests.
+    """
+    counts = {"stage1_l2": 0, "decay_l2": 0, "qa": 0, "style": 0}
+    phase_counts: dict[str, dict[str, int]] = {}
+    boundaries: list[dict[str, Any]] = []
+
+    def record(phase: str, source: str, n: int = 1) -> None:
+        counts[source] += n
+        phase_counts.setdefault(phase, {})
+        phase_counts[phase][source] = phase_counts[phase].get(source, 0) + n
+
+    schedule = plan["data_schedule"]
+    for step in range(plan["total_steps"]):
+        if schedule == "baseline":
+            if step < plan["mix_start_steps"]:
+                phase = "A_l2_only"
+                for _ in range(plan["grad_accum"]):
+                    record(phase, "stage1_l2")
+            elif step < plan["stage1_steps"]:
+                phase = "B_stable_mix"
+                pattern = DecayMixtureLoader.stable_pattern
+                # pattern index continues across steps in the same stage in the real loader
+                # but we simulate the real behavior by iterating step-by-step with a fresh index
+                # per pattern switch (matching set_pattern). For baseline, pattern is constant
+                # within each region.
+                base = (step - plan["mix_start_steps"]) * plan["grad_accum"]
+                for i in range(plan["grad_accum"]):
+                    name = pattern[(base + i) % len(pattern)]
+                    record(phase, "decay_l2" if name == "l2" else name)
+            else:
+                phase = "C_cooldown_mix"
+                pattern = DecayMixtureLoader.cooldown_pattern
+                base = (step - plan["stage1_steps"]) * plan["grad_accum"]
+                for i in range(plan["grad_accum"]):
+                    name = pattern[(base + i) % len(pattern)]
+                    record(phase, "decay_l2" if name == "l2" else name)
+        elif schedule == "l3_early_l2_cooldown":
+            w = plan["l3_window_start_step"]
+            if step < w:
+                phase = "A_l2_only"
+                for _ in range(plan["grad_accum"]):
+                    record(phase, "stage1_l2")
+            elif step < plan["stage1_steps"]:
+                phase = "B_l3_mix_early"
+                pattern = DecayMixtureLoader.cooldown_pattern
+                base = (step - w) * plan["grad_accum"]
+                for i in range(plan["grad_accum"]):
+                    name = pattern[(base + i) % len(pattern)]
+                    record(phase, "stage1_l2" if name == "l2" else name)
+            else:
+                phase = "C_l2_cooldown"
+                for _ in range(plan["grad_accum"]):
+                    record(phase, "decay_l2")
+        else:
+            raise ValueError(f"Unsupported data schedule: {schedule}")
+
+        if not boundaries or boundaries[-1]["phase"] != phase:
+            boundaries.append({"step": step, "phase": phase})
+
+    return {
+        "data_schedule": schedule,
+        "source_microbatches": counts,
+        "phase_counts": phase_counts,
+        "phase_boundaries": boundaries,
+        "total_microbatches": sum(counts.values()),
+    }
+
+
 def log_metrics(out_dir: Path, event: str, **values) -> None:
     """Append one durable, machine-readable record at existing logging points."""
     record = {"time_unix": time.time(), "event": event, **values}
@@ -541,6 +855,28 @@ def main():
             progressive=bool(meta.get("progressive_preparation")),
         )
 
+    plan = build_data_schedule_plan(
+        data_schedule=args.data_schedule,
+        stage1_tokens=stage1_tokens,
+        decay_tokens=decay_tokens,
+        mix_start_tokens=args.mix_start_tokens,
+        warmup_tokens=args.warmup_tokens,
+        micro_batch=args.micro_batch,
+        grad_accum=args.grad_accum,
+        seq_len=args.seq_len,
+    )
+    if args.print_data_schedule:
+        print(format_data_schedule_plan(plan))
+        sim = simulate_data_schedule(plan)
+        print("simulated per-file microbatch totals:")
+        for name in ("stage1_l2", "decay_l2", "qa", "style"):
+            count = int(sim["source_microbatches"][name])
+            print(f"  - {name}: {count:,} microbatches ({count * plan['micro_batch'] * plan['seq_len']:,} tokens)")
+        print("simulated phase boundaries:")
+        for b in sim["phase_boundaries"]:
+            print(f"  - step {b['step']:,}: {b['phase']}")
+        return
+
     stage1_loader = loader("stage1_l2.bin", 10)
     l2_decay_source = loader("decay_l2.bin", 20)
     qa_decay_source = loader("decay_l3_qa.bin", 30)
@@ -549,42 +885,43 @@ def main():
     if args.eval_sequences * args.seq_len + 1 > len(val_loader.tokens):
         raise ValueError("Validation file is too short for --eval-sequences without repeating data")
 
-    decay_l3_loader = DecayMixtureLoader(
-        l2_decay_source,
-        qa_decay_source,
-        style_decay_source,
-    )
+    # The baseline keeps the original loader wiring (decay_l2 used in mix/cooldown).
+    # The l3_early_l2_cooldown variant reuses the same stage1_l2 loader object during
+    # its mix window so phase B continues stage1_l2 sequentially, then reads pure
+    # decay_l2 during cooldown. Both schedules consume identical per-file totals.
+    if args.data_schedule == "baseline":
+        decay_l3_loader = DecayMixtureLoader(l2_decay_source, qa_decay_source, style_decay_source)
+    else:
+        decay_l3_loader = DecayMixtureLoader(stage1_loader, qa_decay_source, style_decay_source)
     decay_l2_loader = l2_decay_source
     sampled_builder = CandidateBuilder(vocab_size) if args.sampled_softmax == "pr360" else None
 
-    tokens_per_step = args.micro_batch * args.seq_len * args.grad_accum
-    if stage1_tokens < tokens_per_step or decay_tokens < tokens_per_step:
-        raise ValueError(
-            "Each stage token budget must be at least one optimizer update "
-            f"({tokens_per_step:,} tokens with the current batch geometry)."
-        )
-    # Floor each stage independently so no source file is ever over-consumed.
-    # The short remainder (< one optimizer update) is intentionally unused.
-    stage1_steps = stage1_tokens // tokens_per_step
-    decay_steps = decay_tokens // tokens_per_step
-    total_steps = stage1_steps + decay_steps
-    mix_start_steps = args.mix_start_tokens // tokens_per_step
-    if not 0 < mix_start_steps <= stage1_steps:
-        raise ValueError("--mix-start-tokens must fall at or before the learning-rate cooldown")
-    stable_mix_steps = stage1_steps - mix_start_steps
-    if (
-        stable_mix_steps * args.grad_accum % len(DecayMixtureLoader.stable_pattern)
-        or decay_steps * args.grad_accum % len(DecayMixtureLoader.cooldown_pattern)
-    ):
-        raise ValueError("Token budgets and accumulation must complete both data-mixture cycles")
-    stage1_scheduled_tokens = stage1_steps * tokens_per_step
-    decay_scheduled_tokens = decay_steps * tokens_per_step
-    total_scheduled_tokens = stage1_scheduled_tokens + decay_scheduled_tokens
-    mix_start_scheduled_tokens = mix_start_steps * tokens_per_step
+    tokens_per_step = plan["tokens_per_step"]
+    stage1_steps = plan["stage1_steps"]
+    decay_steps = plan["decay_steps"]
+    total_steps = plan["total_steps"]
+    mix_start_steps = plan["mix_start_steps"]
+    stage1_scheduled_tokens = plan["stage1_scheduled_tokens"]
+    decay_scheduled_tokens = plan["decay_scheduled_tokens"]
+    total_scheduled_tokens = plan["total_scheduled_tokens"]
+    mix_start_scheduled_tokens = plan["mix_start_scheduled_tokens"]
+    warmup_steps = plan["warmup_steps"]
+    warmup_scheduled_tokens = plan["warmup_scheduled_tokens"]
+
+    # The metadata mix boundary records the default baseline boundary. For the opt-in
+    # l3_early_l2_cooldown variant we intentionally keep metadata unchanged so the
+    # data_fingerprint stays identical to the same prepared corpus; the variant's
+    # actual boundary is recorded in the run schedule/checkpoint as data_schedule/W.
     if ("mix_start_tokens" in meta
-            and int(meta["mix_start_tokens"]) // tokens_per_step != mix_start_steps):
+            and int(meta["mix_start_tokens"]) // tokens_per_step != mix_start_steps
+            and args.data_schedule == "baseline"):
         raise ValueError("Prepared data mix boundary does not match --mix-start-tokens")
-    required_tokens = {"stage1_l2.bin": mix_start_scheduled_tokens}
+    required_tokens = {
+        "stage1_l2.bin": plan["source_microbatches"]["stage1_l2"] * args.micro_batch * args.seq_len,
+        "decay_l2.bin": plan["source_microbatches"]["decay_l2"] * args.micro_batch * args.seq_len,
+        "decay_l3_qa.bin": plan["source_microbatches"]["qa"] * args.micro_batch * args.seq_len,
+        "decay_l3_style.bin": plan["source_microbatches"]["style"] * args.micro_batch * args.seq_len,
+    }
     curriculum = meta.get("curriculum", {})
     expected_stable = {"Ultra-FineWeb L2": 0.75,
                        "Ultra-FineWeb-L3 English QA Synthetic": 0.125,
@@ -595,30 +932,13 @@ def main():
     if (curriculum.get("stable_l3_mix") != expected_stable
             or curriculum.get("decay_l3_mix") != expected_cooldown):
         raise ValueError("Prepared data metadata must declare the 75/12.5/12.5 stable and 50/25/25 cooldown mixtures")
-    source_microbatches = {"l2": 0, "qa": 0, "style": 0}
-    for steps, pattern in ((stable_mix_steps, DecayMixtureLoader.stable_pattern),
-                           (decay_steps, DecayMixtureLoader.cooldown_pattern)):
-        cycles, remainder = divmod(steps * args.grad_accum, len(pattern))
-        for source in source_microbatches:
-            source_microbatches[source] += cycles * pattern.count(source)
-            source_microbatches[source] += pattern[:remainder].count(source)
-    for source, filename in (("l2", "decay_l2.bin"),
-                             ("qa", "decay_l3_qa.bin"),
-                             ("style", "decay_l3_style.bin")):
-        required_tokens[filename] = source_microbatches[source] * args.micro_batch * args.seq_len
     for name, count in required_tokens.items():
         if int(prepared_files.get(name, 0)) < count + 1:
             raise ValueError(f"{name} needs {count + 1:,} tokens including the final next-token label; re-prepare data")
-    warmup_steps = max(1, math.ceil(args.warmup_tokens / tokens_per_step))
-    warmup_scheduled_tokens = warmup_steps * tokens_per_step
-    if warmup_steps >= stage1_steps:
-        raise ValueError(
-            f"Warmup ({warmup_steps:,} steps / {warmup_scheduled_tokens:,} tokens) must finish before "
-            f"the stable stage ends ({stage1_steps:,} steps). Reduce --warmup-tokens."
-        )
 
     schedule = {
         "data_fingerprint": data_fingerprint,
+        "data_schedule": args.data_schedule,
         "micro_batch": args.micro_batch,
         "grad_accum": args.grad_accum,
         "seq_len": args.seq_len,
@@ -627,6 +947,7 @@ def main():
         "decay_steps": decay_steps,
         "mix_start_steps": mix_start_steps,
         "mix_start_scheduled_tokens": mix_start_scheduled_tokens,
+        "data_mix_boundary_step": plan["data_mix_boundary_step"],
         "total_steps": total_steps,
         "stage1_scheduled_tokens": stage1_scheduled_tokens,
         "decay_scheduled_tokens": decay_scheduled_tokens,
@@ -643,15 +964,33 @@ def main():
         },
         "decay_data": "l3_mix",
         "decay_required_tokens": required_tokens,
+        "source_microbatch_totals": plan["source_microbatches"],
+        "baseline_source_microbatch_totals": plan["baseline_source_microbatches"],
         "dtype": str(dtype),
     }
+    if args.data_schedule == "l3_early_l2_cooldown":
+        schedule.update({
+            "l3_window_start_step": plan["l3_window_start_step"],
+            "l3_window_steps": plan["l3_window_steps"],
+            "l3_window_microbatches": plan["l3_window_microbatches"],
+            "variant_l2_source_during_mix": "stage1_l2.bin",
+            "variant_cooldown_source": "decay_l2.bin",
+        })
 
     print(f"effective tokens/update: {tokens_per_step:,}")
+    print(f"data schedule: {args.data_schedule}")
     print(
         f"stable LR: {stage1_steps:,} steps ({stage1_scheduled_tokens:,} predicted tokens; "
         f"requested {stage1_tokens:,})"
     )
-    print(f"data mix starts: step {mix_start_steps:,} after {mix_start_scheduled_tokens:,} tokens")
+    print(f"data mix starts: step {mix_start_steps:,} after {mix_start_scheduled_tokens:,} tokens (baseline arg/metadata)")
+    print(f"effective data boundary: step {plan['data_mix_boundary_step']:,}")
+    if args.data_schedule == "l3_early_l2_cooldown":
+        print(
+            f"l3 early window: steps [{plan['l3_window_start_step']:,}, {stage1_steps:,}) "
+            f"({plan['l3_window_steps']:,} steps, {plan['l3_window_microbatches']:,} microbatches) "
+            f"then pure L2 cooldown from decay_l2.bin"
+        )
     print(
         f"decay:   {decay_steps:,} steps ({decay_scheduled_tokens:,} predicted tokens; "
         f"requested {decay_tokens:,})"
@@ -662,6 +1001,10 @@ def main():
         f"requested {args.warmup_tokens:,}) -> peak LR {args.lr:.2e}"
     )
     print(f"uniform-prediction NLL baseline: log(V)={math.log(vocab_size):.4f}")
+    print("per-file microbatch totals (asserted equal to baseline for variant):")
+    for name in ("stage1_l2", "decay_l2", "qa", "style"):
+        count = int(plan["source_microbatches"][name])
+        print(f"  - {name}: {count:,} microbatches ({count * args.micro_batch * args.seq_len:,} tokens)")
     if sampled_builder is not None:
         transitions = schedule_transitions(
             total_steps, vocab_size,
@@ -695,12 +1038,23 @@ def main():
                     "Resume data fingerprint mismatch. Use the exact same prepared "
                     "data/tokenizer metadata when resuming or branching."
                 )
+            ckpt_data_schedule = ckpt_schedule.get("data_schedule", "baseline")
+            if ckpt_data_schedule != args.data_schedule:
+                raise ValueError(
+                    f"Resume data-schedule mismatch: checkpoint={ckpt_data_schedule}, "
+                    f"current={args.data_schedule}. Keep --data-schedule unchanged when resuming/branching."
+                )
             if ckpt_schedule.get("sampled_softmax", "off") != args.sampled_softmax:
                 raise ValueError("Resume sampled-softmax mode mismatch; keep the loss schedule unchanged")
             if (sampled_builder is not None
                     and ckpt_schedule.get("full_softmax_at_decay", True) != args.full_softmax_at_decay):
                 raise ValueError("Resume full-softmax-at-decay mismatch; keep the loss schedule unchanged")
-            if (ckpt_schedule.get("data_mix_patterns") != schedule["data_mix_patterns"]
+            # For the baseline, the original mix boundary guard remains meaningful.
+            # For the l3_early_l2_cooldown variant, the data order differs from step 0
+            # (phase A uses a different boundary/window than baseline), so resuming with a
+            # different variant schedule is never safe; the data_schedule check above covers it.
+            if (args.data_schedule == "baseline"
+                    and ckpt_schedule.get("data_mix_patterns") != schedule["data_mix_patterns"]
                     and int(ckpt["step"]) + 1 > mix_start_steps):
                 raise ValueError("Cannot change the data-mixture schedule after the mix has started")
             for key in (
@@ -725,6 +1079,14 @@ def main():
                         f"current={schedule[key]}. Keep micro-batch, grad-accum, sequence length, "
                         "token budgets, and warmup unchanged when resuming/branching."
                     )
+            # Variant-specific boundary must also match.
+            if args.data_schedule == "l3_early_l2_cooldown":
+                for key in ("data_mix_boundary_step", "l3_window_start_step", "l3_window_steps", "l3_window_microbatches"):
+                    if int(ckpt_schedule.get(key, -1)) != int(schedule[key]):
+                        raise ValueError(
+                            f"Resume schedule mismatch for {key}: checkpoint={ckpt_schedule.get(key)}, "
+                            f"current={schedule[key]}."
+                        )
             ckpt_lr = float(ckpt_schedule.get("lr", float("nan")))
             if not math.isclose(ckpt_lr, float(schedule["lr"]), rel_tol=0.0, abs_tol=1e-12):
                 raise ValueError(
@@ -758,6 +1120,10 @@ def main():
         print(f"compiling model with torch.compile(mode={args.compile_mode!r}) ...")
         model = compile_training_model(raw_model, args.compile_mode)
 
+    if args.max_steps is not None:
+        if args.max_steps < 0:
+            raise ValueError("--max-steps must be non-negative")
+        total_steps = min(total_steps, start_step + args.max_steps)
     if start_step > total_steps:
         raise ValueError("Checkpoint is already beyond the final update")
 
@@ -769,25 +1135,79 @@ def main():
     recent_steps = 0
     window_tokens = 0
     window_start = time.perf_counter()
+    # Cumulative per-source token counters (cheap, no GPU sync) for plotting data boundaries.
+    source_tokens_seen = {"stage1_l2": 0, "decay_l2": 0, "qa": 0, "style": 0}
+    # When resuming, reconstruct cumulative counters from the checkpoint's recorded schedule
+    # by simulating the completed steps (CPU-only, deterministic, no data reads).
+    if start_step > 0:
+        _sim = simulate_data_schedule(plan)
+        # Recompute by counting only steps < start_step.
+        _counts = {"stage1_l2": 0, "decay_l2": 0, "qa": 0, "style": 0}
+        for _step in range(start_step):
+            if args.data_schedule == "baseline":
+                if _step < mix_start_steps:
+                    _phase = "A"; _srcs = ["stage1_l2"] * args.grad_accum
+                elif _step < stage1_steps:
+                    _phase = "B"; base = (_step - mix_start_steps) * args.grad_accum
+                    pat = DecayMixtureLoader.stable_pattern
+                    _srcs = [("decay_l2" if pat[(base+i)%len(pat)] == "l2" else pat[(base+i)%len(pat)]) for i in range(args.grad_accum)]
+                else:
+                    base = (_step - stage1_steps) * args.grad_accum
+                    pat = DecayMixtureLoader.cooldown_pattern
+                    _srcs = [("decay_l2" if pat[(base+i)%len(pat)] == "l2" else pat[(base+i)%len(pat)]) for i in range(args.grad_accum)]
+            else:
+                w = plan["l3_window_start_step"]
+                if _step < w:
+                    _srcs = ["stage1_l2"] * args.grad_accum
+                elif _step < stage1_steps:
+                    base = (_step - w) * args.grad_accum
+                    pat = DecayMixtureLoader.cooldown_pattern
+                    _srcs = [("stage1_l2" if pat[(base+i)%len(pat)] == "l2" else pat[(base+i)%len(pat)]) for i in range(args.grad_accum)]
+                else:
+                    _srcs = ["decay_l2"] * args.grad_accum
+            for _s in _srcs:
+                _counts[_s] += 1
+        for k in source_tokens_seen:
+            source_tokens_seen[k] = _counts[k] * args.micro_batch * args.seq_len
     log_metrics(args.out_dir, "start", step=start_step, total_steps=total_steps,
                 resume=str(args.resume) if args.resume else None,
                 args={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
-                model_config=asdict(cfg), schedule=schedule)
+                model_config=asdict(cfg), schedule=schedule,
+                source_tokens_seen=source_tokens_seen)
+
+    # For the variant, the mix loader is used only inside the L3 window [W, stage1_steps).
+    # After stage1_steps we read pure decay_l2 directly (no mixture loader).
+    l3_window_start_step = plan.get("l3_window_start_step", mix_start_steps)
 
     for step in range(start_step, total_steps):
         lr_stage = "stable" if step < stage1_steps else "decay"
-        if step < mix_start_steps:
-            data_stage = "L2"
-        elif step < stage1_steps:
-            data_stage = "l3_mix_75"
+        if args.data_schedule == "baseline":
+            if step < mix_start_steps:
+                data_stage = "L2"
+            elif step < stage1_steps:
+                data_stage = "l3_mix_75"
+            else:
+                data_stage = "l3_mix_50"
+            stage = f"{lr_stage}-{data_stage}"
+            if step >= mix_start_steps:
+                pattern = (DecayMixtureLoader.stable_pattern if step < stage1_steps
+                           else DecayMixtureLoader.cooldown_pattern)
+                decay_l3_loader.set_pattern(pattern)
+            active_loader = stage1_loader if step < mix_start_steps else decay_l3_loader
         else:
-            data_stage = "l3_mix_50"
-        stage = f"{lr_stage}-{data_stage}"
-        if step >= mix_start_steps:
-            pattern = (DecayMixtureLoader.stable_pattern if step < stage1_steps
-                       else DecayMixtureLoader.cooldown_pattern)
-            decay_l3_loader.set_pattern(pattern)
-        active_loader = stage1_loader if step < mix_start_steps else decay_l3_loader
+            # l3_early_l2_cooldown: A=pure L2 (stage1_l2), B=mix window using stage1_l2 as "l2",
+            # C=pure L2 cooldown from decay_l2.bin.
+            if step < l3_window_start_step:
+                data_stage = "L2_early"
+                active_loader = stage1_loader
+            elif step < stage1_steps:
+                data_stage = "l3_mix_early"
+                decay_l3_loader.set_pattern(DecayMixtureLoader.cooldown_pattern)
+                active_loader = decay_l3_loader
+            else:
+                data_stage = "L2_cooldown"
+                active_loader = decay_l2_loader
+            stage = f"{lr_stage}-{data_stage}"
 
         lr_factor = wsd_lr(
             step,
@@ -810,7 +1230,26 @@ def main():
             if sampled_builder is not None else 0
         )
         actual_candidate_counts = []
+        step_source_counts = {"stage1_l2": 0, "decay_l2": 0, "qa": 0, "style": 0}
         for _ in range(args.grad_accum):
+            # Determine which logical source this microbatch comes from (for logging/counters).
+            if args.data_schedule == "baseline":
+                if step < mix_start_steps:
+                    mb_source = "stage1_l2"
+                else:
+                    mb_source_name = active_loader.pattern[active_loader.index % len(active_loader.pattern)]
+                    mb_source = "decay_l2" if mb_source_name == "l2" else mb_source_name
+            else:
+                if step < l3_window_start_step:
+                    mb_source = "stage1_l2"
+                elif step < stage1_steps:
+                    mb_source_name = active_loader.pattern[active_loader.index % len(active_loader.pattern)]
+                    mb_source = "stage1_l2" if mb_source_name == "l2" else mb_source_name
+                else:
+                    mb_source = "decay_l2"
+            step_source_counts[mb_source] += 1
+            source_tokens_seen[mb_source] += args.micro_batch * args.seq_len
+
             if requested_p:
                 x, y, cpu_targets = active_loader.next_batch(return_cpu_targets=True)
                 candidates_np, target_pos_np, actual_p = sampled_builder.build(
@@ -876,10 +1315,14 @@ def main():
                 f"lr {lr:.2e} | grad {float(grad_norm):.2f} | "
                 f"softmax {softmax_status} | {tok_s:,.0f} tok/s{mem}"
             )
+            # Per-update source microbatch counts (cheap, no GPU sync) for boundary auditing.
+            source_mb_this_update = dict(step_source_counts)
             log_metrics(args.out_dir, "train", step=step + 1, tokens=processed,
                         stage=stage, loss=avg_loss, averaged_steps=recent_steps,
                         lr=lr, grad_norm=float(grad_norm), tokens_per_second=tok_s,
                         candidate_min=p_min, candidate_max=p_max,
+                        source_microbatches=source_mb_this_update,
+                        source_tokens_seen=dict(source_tokens_seen),
                         **{"muon_lr": optimizer.param_groups[0]["lr"],
                            **optimizer.diagnostics()})
             recent_loss.zero_()
@@ -896,14 +1339,17 @@ def main():
                         perplexity=math.exp(min(val_loss, 20)),
                         sequences=args.eval_sequences, full_vocabulary=True)
 
-        if step + 1 == mix_start_steps and mix_start_steps < stage1_steps:
+        # Save the data-mix boundary checkpoint at the schedule's effective boundary.
+        # Baseline: this is mix_start_steps (unchanged). Variant: this is W (L3 window start).
+        _mix_boundary_step = int(plan["data_mix_boundary_step"])
+        if step + 1 == _mix_boundary_step and _mix_boundary_step < stage1_steps:
             branch_path = args.out_dir / "mix_start.pt"
             save_checkpoint(
                 branch_path, raw_model, optimizer, step,
                 all_loader_states(stage1_loader, decay_l3_loader, decay_l2_loader, val_loader, sampled_builder),
                 args, schedule, scaler,
             )
-            print(f"saved data-mixture branch checkpoint: {branch_path}")
+            print(f"saved data-mixture branch checkpoint: {branch_path} (boundary_step={_mix_boundary_step})")
 
         if step + 1 == stage1_steps:
             branch_path = args.out_dir / "stage1_end.pt"

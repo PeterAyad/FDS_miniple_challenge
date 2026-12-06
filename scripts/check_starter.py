@@ -95,6 +95,7 @@ def main():
         expected = {"--data-dir": "data/ultrafineweb_3b", "--out-dir": "runs/baseline_3b",
                     "--stage1-tokens": "2100000000", "--decay-tokens": "900000000",
                     "--mix-start-tokens": "1500000000", "--warmup-tokens": "10000000",
+                    "--data-schedule": "baseline",
                     "--micro-batch": "20", "--grad-accum": "4", "--seq-len": "2048",
                     "--seed": "1337"}
         for flag, value in expected.items():
