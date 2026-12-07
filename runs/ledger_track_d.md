@@ -16,17 +16,31 @@
   - no crash; metrics events: start, train(1,10,20), validation(24), complete.
 - Stage labels observed: `stable-L2_early` (phase A, step<=10), `decay-L2_cooldown` (phase C, step 20). Phase B label (`stable-l3_mix_early`) not printed because train log interval (10) skipped steps 11–18; boundary transitions are confirmed by checkpoints (mix_start.pt@10, stage1_end.pt@18).
 
-## Full run (PENDING user "go")
+## Full run (launched 2026-12-06 17:41 UTC)
 
 - Command: `OUT_DIR=runs/trackd_l3early_3b DATA_SCHEDULE=l3_early_l2_cooldown CUDA_VISIBLE_DEVICES=0 bash scripts/train.sh`
 - Seed 1337, token budget 2,999,910,400 (18,310 steps).
 - Projected: ~10.5 h (baseline reference; sampled-softmax stable ~6.9 h + full-softmax cooldown) at $0.235/hr ≈ $2.47 (+80GB disk). NOTE: pilot full-softmax tok/s (4,995) is unreliable (6-step decay), so use baseline 10.49 h as the projection.
 - Data hashes: `(cd data/ultrafineweb_3b && sha256sum --check ../../baselines/3b/data.sha256)` -> decay_l3_qa.bin OK, decay_l3_style.bin OK, stage1_l2.bin OK, tokenizer.json OK, val_l2.bin OK.
 - validate-data-only: PASS. check_starter.py: PASS. verify_artifacts.py --checkpoints none: PASS. unittest: 54/54 OK.
-- Result: NOT RUN.
+- Result: see RESULT section.
 
 ## Spend
 - Vast credit at pilot completion: 9.3796 (started 10.00). Spend so far ≈ $0.62 (including earlier destroyed stuck instances).
+
+## Failed instances (attempts, no training work done)
+- `64412306`: 1x RTX 3090, stuck on `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` image pull (~30 min), never reached SSH. Destroyed.
+- `64417047`: 1x RTX 3090, stuck on image pull ("Retrying in 1 second") (~28 min), never reached SSH. Destroyed.
+- `64422310` / `64422652`: early attempts on `vastai/base-image` / re-rent; `64422652` reached SSH but was replaced for better network speed (see full-run instance `64428521`).
+- Failed-attempt cost ≈ $0.09 total (approximate; from credit delta before the working instance).
+
+## Cost split
+- Full run (`64428521`): 10.22 h × $0.235/hr ≈ $2.40.
+- Total Vast spend (all instances): $3.86 ($10.00 → $6.14).
+- Failed/stuck instances: ~$0.09; setup/download on working instance: remainder (~$1.37, not separately itemized).
+
+## Pre-registration note
+- The pre-registered thresholds below were written before launch (launch time recorded above: 2026-12-06 17:41 UTC).
 GPU-hours start (UTC): 2026-12-06 17:41:22 UTC (epoch 1796578882)
 ## Pre-registered thresholds (Track A, fixed validation CE, batch-20 BF16)
 - success: final CE <= 2.998
@@ -56,3 +70,6 @@ GPU-hours start (UTC): 2026-12-06 17:41:22 UTC (epoch 1796578882)
 - final_l3_mix.pt sha256: 1f395762aaaee69a370785cc9d8b1ef501c3cf02ca1453f341d2a48b63f82446 (local verified matches box).
 - source_tokens_seen exact; total tokens 2,999,910,400.
 - val CE steps 250..5250 vs baseline: max abs diff 0.0023276 (step 1250).
+
+## Corrections
+- An earlier analysis mislabeled ARC-Easy acc_norm (0.4747) as "acc"; the verified ARC-Easy acc is 0.5438 (acc,none). The verified benchmark table above is authoritative.
