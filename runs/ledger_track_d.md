@@ -40,11 +40,16 @@ GPU-hours start (UTC): 2026-12-06 17:41:22 UTC (epoch 1796578882)
 - Final fixed CE (batch-20 BF16, frozen evaluator): **2.9890720024704933**
 - Control: 3.0082439556717873. Delta: **-0.01917** (lower = better) -> **SUCCESS** (<= 2.998).
 - Trainer final validation CE == validation.json CE (diff 0.0).
-- Benchmarks (acc_norm / acc):
-  - HellaSwag: 0.3300 acc_norm (0.2980 acc)  [baseline 32.60 acc_norm]
-  - PIQA: 0.6398 acc_norm (0.6415 acc)        [baseline 64.85]
-  - ARC-Easy: 0.4747 acc_norm (0.5438 acc)    [baseline 54.63]
-  - ARC-Challenge: 0.2747 acc_norm (0.2381 acc) [baseline 26.37]
+- Benchmarks (exact metric keys, candidate vs baseline; values from evaluation.json):
+
+| Task | Metric | Candidate | Cand stderr | Baseline | Base stderr |
+|---|---|---|---|---|---|
+| HellaSwag | acc_norm,none | 0.330013941446 | 0.00469257 | 0.326030671181 | 0.00467801 |
+| PIQA | acc,none | 0.641458106638 | 0.0111892 | 0.648531011970 | 0.0111392 |
+| ARC-Easy | acc,none | 0.543771043771 | 0.0102204 | 0.546296296296 | 0.0102157 |
+| ARC-Challenge | acc_norm,none | 0.274744027304 | 0.0130446 | 0.263651877133 | 0.0128759 |
+
+  (n: HellaSwag 10042, PIQA 1838, ARC-Easy 2376, ARC-Challenge 1172; truncated_requests 0 for both; batch 8, bf16.)
 - Cooldown tok/s: ~75.5k full-softmax (>= 30k guard OK).
 - Wall time: 10.22 h. GPU-hours: 10.22 (1x RTX 3090). Full-run GPU cost: ~$2.40.
 - Total Vast spend (all instances): $10.00 - $6.14 = $3.86.
