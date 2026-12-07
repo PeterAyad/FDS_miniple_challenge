@@ -34,3 +34,20 @@ GPU-hours start (UTC): 2026-12-06 17:41:22 UTC (epoch 1796578882)
 - refuted: final CE > 3.018
 - Control reference: 3.0082439556717873 (supplied 3B baseline).
 - Cooldown tok/s guard: if full-softmax cooldown tok/s < 30k for > 10 min after ~step 12900, stop and report.
+
+## Full run RESULT (COMPLETED 2026-12-07)
+
+- Final fixed CE (batch-20 BF16, frozen evaluator): **2.9890720024704933**
+- Control: 3.0082439556717873. Delta: **-0.01917** (lower = better) -> **SUCCESS** (<= 2.998).
+- Trainer final validation CE == validation.json CE (diff 0.0).
+- Benchmarks (acc_norm / acc):
+  - HellaSwag: 0.3300 acc_norm (0.2980 acc)  [baseline 32.60 acc_norm]
+  - PIQA: 0.6398 acc_norm (0.6415 acc)        [baseline 64.85]
+  - ARC-Easy: 0.4747 acc_norm (0.5438 acc)    [baseline 54.63]
+  - ARC-Challenge: 0.2747 acc_norm (0.2381 acc) [baseline 26.37]
+- Cooldown tok/s: ~75.5k full-softmax (>= 30k guard OK).
+- Wall time: 10.22 h. GPU-hours: 10.22 (1x RTX 3090). Full-run GPU cost: ~$2.40.
+- Total Vast spend (all instances): $10.00 - $6.14 = $3.86.
+- final_l3_mix.pt sha256: 1f395762aaaee69a370785cc9d8b1ef501c3cf02ca1453f341d2a48b63f82446 (local verified matches box).
+- source_tokens_seen exact; total tokens 2,999,910,400.
+- val CE steps 250..5250 vs baseline: max abs diff 0.0023276 (step 1250).
