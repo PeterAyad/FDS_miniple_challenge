@@ -114,3 +114,5 @@ GPU-hours start (UTC): 2026-12-06 17:41:22 UTC (epoch 1796578882)
 - final_l3_mix.pt sha256 54c3cf87b331061dec8da085622ceed7ce58bfb6907b885010d975f1d0e371ff.
 - Benchmarks (batch 8 bf16, x100): HellaSwag acc_norm 33.21, PIQA acc 64.58, ARC-Easy acc 54.21, ARC-Challenge acc_norm 26.96 (all within ~1 stderr of both references).
 - Note: data download needed curl pre-fetch on this host (urlopen read timeout); parts SHA256-verified before install. requirements-eval.txt installed for lm_eval benchmarks.
+
+- Instance 65916210 destroyed after completion + artifact sync (2026-12-15); remaining credit $0.14. Checkpoint NOT downloaded (slow host upload); sha256 recorded above, run fully reproducible from branch track-d-600m-clean @ 9db0e17.
