@@ -134,7 +134,7 @@ class L2OnlyEndToEndCPUTests(unittest.TestCase):
                     "--micro-batch", "1", "--grad-accum", "1", "--seq-len", "32",
                     "--eval-interval", "1000", "--eval-sequences", "4",
                     "--save-interval", "0", "--log-interval", "1",
-                    "--attn", "sdpa", "--loss-backend", "torch",
+                    "--attn", "sdpa", "--loss-backend", "chunked",
                     "--sampled-softmax", "off", "--device", "cpu", "--dtype", "fp32",
                     "--seed", "1337"]
             with patch.object(sys, "argv", argv):
