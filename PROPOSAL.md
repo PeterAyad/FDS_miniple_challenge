@@ -27,5 +27,5 @@
 | Run | Change / hypothesis | Seed | Tokens | GPU-hours | Result / status | Next decision |
 |---|---|---:|---:|---:|---|---|
 | control | default mixture (supplied `baselines/3b`, not retrained) | 1337 | 2,999,910,400 | 10.6 (reference) | CE 3.0082439556717873 @3B; 3.121347 @2.376B | compare at equal tokens |
-| pilot | l2_only, 24 steps | 1337 | 3,932,160 | ~0.1 | pending | launch full run if PASS |
-| candidate | l2_only full run | 1337 | 2,399,928,320 | ~8–9 | pending | evaluate + benchmark |
+| pilot | l2_only, 24 steps | 1337 | 3,932,160 | ~0.1 | PASS (finite loss, stable-L2/decay-L2 labels, full softmax in decay) | launch full run |
+| candidate | l2_only full run | 1337 | 2,399,928,320 | 6.0 | CE 3.0148038640618324 @2.4B (control ≈3.115 at equal tokens; benchmarks in evaluation.json) | beats default mixture at equal tokens; done |

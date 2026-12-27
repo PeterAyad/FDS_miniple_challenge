@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "status": "completed, single seed",
+  "track": "D (data mixture: 100% L2, no QA/style), objective A comparison at equal tokens",
+  "run_name": "trackd_l2only_2b4 (l2_only)",
+  "hypothesis": "Training on L2 web text only (stage1_l2.bin then decay_l2.bin, each consumed exactly once) beats the default 75/12.5/12.5 -> 50/25/25 L2/QA/style mixture at the same consumed-token count on the frozen full-vocabulary validation CE.",
+  "code_revision_or_patch": "branch track-d-l2-only, commit 373b122d87bc46ec03a88bb6ce9afa0cf2fbaffa (--data-schedule l2_only in train.py, forwarded as DATA_SCHEDULE by scripts/train.sh)",
+  "command": "OUT_DIR=runs/trackd_l2only_2b4 DATA_SCHEDULE=l2_only STAGE1_TOKENS=1500000000 DECAY_TOKENS=900000000 GPU_ID=0 bash scripts/train.sh",
+  "seed": 1337,
+  "starting_condition": "random init (scratch)",
+  "base_checkpoint_sha256": null,
+  "inherited_training_tokens": 0,
+  "parameters": {
+    "unique_total_during_training": 146496016,
+    "trainable": 146496016,
+    "active_per_token": 146496016,
+    "auxiliary": 0,
+    "deployed": 146496016
+  },
+  "data": {
+    "manifest": "baselines/3b/data.sha256 (all 4 training streams + tokenizer + validation matched; only the two L2 streams consumed)",
+    "tokenizer_sha256": "78025606dd6a505cd74f4b187866bf5540ee83239131aa2f1ddefdfd2e104272",
+    "validation_sha256": "cd9b0e5cbf20e45922905d249a1dfe397d66abe886aa622d2632eaeb604e81a8",
+    "sources_and_revisions": [
+      "Ultra-FineWeb @ 02c85641e3d19a854be2e09139c25adaa9518063 (stage1_l2.bin, decay_l2.bin)",
+      "Ultra-FineWeb-L3 @ bc3b1ba986fcaef6871b9790a413b16267c2de0f (NOT consumed in this run)"
+    ],
+    "mixture_by_token_count": {
+      "stage1_l2.bin": 1499955200,
+      "decay_l2.bin": 899973120,
+      "decay_l3_qa.bin": 0,
+      "decay_l3_style.bin": 0
+    },
+    "nonpadding_token_exposures": 2399928320,
+    "replayed_tokens": 0,
+    "auxiliary_prediction_events": 0,
+    "sft_unmasked_response_tokens": 0
+  },
+  "training": {
+    "effective_batch_tokens": 163840,
+    "context_length": 2048,
+    "scheduled_updates": 14648,
+    "scheduled_token_budget": 2399928320,
+    "actual_optimizer_updates_including_replay": 14648,
+    "optimizer_and_schedule": "Muon peak LR 8e-4, AdamW peak LR 6e-4; 10M-token warmup (62 steps); stable to step 9,155; linear decay to 0 over 5,493 steps; sampled softmax PR#360 with full softmax at cooldown; seed 1337",
+    "training_objective": "Sampled softmax (PR#360 schedule) during stable phase, full-vocabulary softmax during cooldown; validation always full-vocabulary next-token CE",
+    "precision": "bfloat16 autocast (torch 2.8.0+cu128, flash-attn 2.8.3.post1, liger-kernel 0.8.4)",
+    "eval_grid_tokens": 40960000,
+    "wall_hours": 6.0,
+    "all_attempts_gpu_hours": 6.2
+  },
+  "evaluation": {
+    "final_ce": 3.0148038640618324,
+    "final_ce_checkpoint_sha256": "07e9319bccb9e8f1f2b6f14b09faaa91db46e708ff482480b63d9555f863832b",
+    "evaluator": "scripts/evaluate_loss.py --batch-size 20, BF16 CUDA, 128x2048 frozen targets",
+    "control_final_ce_at_3b": 3.0082439556717873,
+    "control_curve_equal_tokens": "supplied baselines/3b: 3.121347 @ 2,375,680,000 and 3.111336 @ 2,416,640,000 tokens (interpolated ~3.115 at 2,399,928,320)",
+    "delta_vs_control_at_equal_tokens": "~-0.100 CE",
+    "target_ce_at_3b_budget": 3.0082439556717873,
+    "target_reached": false,
+    "note": "2.4B-token L2-only run is not expected to reach the 3B-budget target; the comparison of interest is equal-token against the default-mixture control curve.",
+    "benchmarks": {
+      "evaluator": "scripts/evaluate.py, full suite without --limit, batch 8, dataset revisions in evaluation.json",
+      "hellaswag_acc": 0.2923720374427405,
+      "hellaswag_acc_norm": 0.32354112726548495,
+      "piqa_acc": 0.6322089227421109,
+      "arc_easy_acc": 0.5277777777777778,
+      "arc_easy_acc_norm": 0.4663299663299663,
+      "arc_challenge_acc": 0.2158703071672355,
+      "arc_challenge_acc_norm": 0.27303754266211605,
+      "control_3b_reference": {
+        "hellaswag_acc_norm": 0.326, "piqa_acc": 0.6485, "arc_easy_acc_norm": 0.476, "arc_challenge_acc_norm": 0.2637
+      }
+    }
+  }
+}
