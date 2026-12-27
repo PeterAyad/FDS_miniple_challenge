@@ -108,7 +108,7 @@ class L2OnlyEndToEndCPUTests(unittest.TestCase):
         shutil.copy(ROOT / "baselines/validation/tokenizer.json", data / "tokenizer.json")
         shutil.copy(ROOT / "baselines/validation/val_l2.bin", data / "val_l2.bin")
         sizes = {"stage1_l2.bin": 200, "decay_l2.bin": 100,
-                 "decay_l3_qa.bin": 10, "decay_l3_style.bin": 10}
+                 "decay_l3_qa.bin": 64, "decay_l3_style.bin": 64}
         for name, count in sizes.items():
             np.arange(count, dtype=np.uint16).tofile(data / name)
         tok_sha = train.sha256_file(data / "tokenizer.json")
